@@ -29,6 +29,8 @@ public:
 private:
     // MCP method handlers
     nlohmann::json handleInitialize(const nlohmann::json& msg);
+    nlohmann::json handleModernRequest(const nlohmann::json& msg, const std::string& method,
+                                       const nlohmann::json& id, const nlohmann::json& meta);
     nlohmann::json handleToolsList(const nlohmann::json& msg);
     nlohmann::json handleToolsCall(const nlohmann::json& msg);
 
@@ -43,6 +45,7 @@ private:
     core::DiffSession* m_diffSession = nullptr;            // always valid (points to owned or injected)
     std::unique_ptr<ToolRegistry> m_ownedRegistry;        // owned, only set by default ctor
     ToolRegistry* m_registry = nullptr;                    // always valid (points to owned or injected)
+    bool m_initializeReceived = false;
     bool m_initialized = false;
 };
 

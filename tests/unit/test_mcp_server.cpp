@@ -228,20 +228,87 @@ TEST_F(McpServerTest, Shutdown_ReturnsEmptyResult)
     EXPECT_TRUE(resp["result"].is_object());
 }
 
-TEST_F(McpServerTest, Initialize_UnsupportedProtocolVersion_ReturnsError)
+TEST_F(McpServerTest, Initialize_UnsupportedProtocolVersion_OffersLatestLegacyVersion)
 {
     auto resp = m_server->handleMessage(makeRequest("initialize",
         {{"protocolVersion", "9999-01-01"}}));
+    ASSERT_TRUE(resp.contains("result"));
+    EXPECT_EQ(resp["result"]["protocolVersion"], "2025-11-25");
+}
+
+TEST_F(McpServerTest, Initialize_InvalidProtocolVersion_LeavesHandshakeAvailable)
+{
+    auto resp = m_server->handleMessage(makeRequest("initialize", {{"protocolVersion", 42}}));
     ASSERT_TRUE(resp.contains("error"));
     EXPECT_EQ(resp["error"]["code"], -32602);
+    doInitialize();
+    EXPECT_TRUE(m_server->handleMessage(makeRequest("tools/list")).contains("result"));
 }
 
 TEST_F(McpServerTest, Initialize_MatchingProtocolVersion_Succeeds)
 {
-    auto resp = m_server->handleMessage(makeRequest("initialize",
-        {{"protocolVersion", "2025-03-26"}}));
-    ASSERT_TRUE(resp.contains("result"));
-    EXPECT_EQ(resp["result"]["protocolVersion"], "2025-03-26");
+    for(const auto* version : {"2025-03-26", "2025-06-18", "2025-11-25"})
+    {
+        McpServer server(m_session, m_diffSession, m_registry);
+        auto resp = server.handleMessage(makeRequest("initialize", {{"protocolVersion", version}}));
+        ASSERT_TRUE(resp.contains("result"));
+        EXPECT_EQ(resp["result"]["protocolVersion"], version);
+    }
+}
+
+TEST_F(McpServerTest, LegacyPing_BeforeInitialize_ReturnsEmptyResult)
+{
+    auto resp = m_server->handleMessage(makeRequest("ping"));
+    EXPECT_EQ(resp["result"], json::object());
+}
+
+TEST_F(McpServerTest, ModernDiscoveryAndTools_WorkWithoutLegacyHandshake)
+{
+    const json meta = {{"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
+                       {"io.modelcontextprotocol/clientCapabilities", json::object()}};
+    auto discover = m_server->handleMessage(makeRequest("server/discover", {{"_meta", meta}}));
+    ASSERT_TRUE(discover.contains("result"));
+    EXPECT_EQ(discover["result"]["supportedVersions"], json::array({"2026-07-28"}));
+    EXPECT_EQ(discover["result"]["resultType"], "complete");
+    EXPECT_EQ(discover["result"]["ttlMs"], 0);
+    EXPECT_EQ(discover["result"]["cacheScope"], "private");
+    EXPECT_EQ(discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "renderdoc-mcp");
+
+    auto list = m_server->handleMessage(makeRequest("tools/list", {{"_meta", meta}}));
+    ASSERT_TRUE(list.contains("result"));
+    EXPECT_EQ(list["result"]["tools"].size(), 3u);
+    EXPECT_EQ(list["result"]["resultType"], "complete");
+    EXPECT_EQ(list["result"]["ttlMs"], 0);
+    EXPECT_EQ(list["result"]["cacheScope"], "private");
+
+    auto call = m_server->handleMessage(makeRequest("tools/call",
+        {{"_meta", meta}, {"name", "echo_tool"}, {"arguments", {{"msg", "hello"}}}}));
+    ASSERT_TRUE(call.contains("result"));
+    EXPECT_EQ(call["result"]["resultType"], "complete");
+    EXPECT_FALSE(call["result"].contains("ttlMs"));
+    EXPECT_EQ(json::parse(call["result"]["content"][0]["text"].get<std::string>())["echo"], "hello");
+
+    auto legacy = m_server->handleMessage(makeRequest("tools/list"));
+    EXPECT_EQ(legacy["error"]["code"], -32002);
+}
+
+TEST_F(McpServerTest, ModernDiscovery_UnsupportedVersionReturnsSupportedVersions)
+{
+    const json meta = {{"io.modelcontextprotocol/protocolVersion", "9999-01-01"},
+                       {"io.modelcontextprotocol/clientCapabilities", json::object()}};
+    auto resp = m_server->handleMessage(makeRequest("server/discover", {{"_meta", meta}}));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32022);
+    EXPECT_EQ(resp["error"]["data"]["requested"], "9999-01-01");
+    EXPECT_EQ(resp["error"]["data"]["supported"], json::array({"2026-07-28"}));
+}
+
+TEST_F(McpServerTest, ModernRequest_MissingClientCapabilitiesReturnsInvalidParams)
+{
+    const json meta = {{"io.modelcontextprotocol/protocolVersion", "2026-07-28"}};
+    auto resp = m_server->handleMessage(makeRequest("tools/list", {{"_meta", meta}}));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32602);
 }
 
 TEST_F(McpServerTest, Initialize_DoubleInitialize_ReturnsError)

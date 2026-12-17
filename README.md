@@ -44,6 +44,8 @@ Get the latest package from [GitHub Releases](https://github.com/JiaboLi-GitHub/
 
 ## Client Configuration
 
+The `dev/compat` branch serves MCP `2026-07-28` and the initialization-based revisions `2025-11-25`, `2025-06-18`, and `2025-03-26` over stdio. Use the executable built from this branch, with its matching RenderDoc runtime beside it. The [client setup guide](README-CN.md#客户端配置) also includes OpenCode, MiMo-Code, DeepSeek Harness, and SSH stdio examples for a macOS client using a Windows replay host.
+
 ### Codex Desktop
 
 The installer auto-configures `~/.codex/config.toml`. Or add manually:

@@ -44,13 +44,15 @@ renderdoc-mcp 是一个基于 RenderDoc Replay API 的 MCP Server 和 CLI，提�
 
 ## 客户端配置
 
+本分支通过 stdio 支持 MCP `2026-07-28`（`server/discover`）以及 `2025-11-25`、`2025-06-18`、`2025-03-26`（`initialize`）。配置时将 `RENDERDOC_MCP_EXE` 替换为从本分支构建的可执行文件的绝对路径，并将配套的 `renderdoc.dll` 留在同一目录。
+
 ### Codex Desktop
 
 安装脚本会自动配置 `~/.codex/config.toml`。也可手动添加：
 
 ```toml
 [mcp_servers.renderdoc-mcp]
-command = 'renderdoc-mcp.exe'
+command = 'RENDERDOC_MCP_EXE'
 args = []
 ```
 
@@ -60,19 +62,82 @@ args = []
 {
   "mcpServers": {
     "renderdoc-mcp": {
-      "command": "renderdoc-mcp.exe",
+      "command": "RENDERDOC_MCP_EXE",
       "args": []
     }
   }
 }
 ```
 
+### OpenCode 2.x
+
+在 `opencode.json` 中添加本地服务。
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "renderdoc": {
+        "type": "local",
+        "command": ["RENDERDOC_MCP_EXE"]
+      }
+    }
+  }
+}
+```
+
+OpenCode 2.6.0 启动后异步加载 MCP 配置。在已运行的 OpenCode 服务上执行 `opencode mcp list`，可检查 `renderdoc` 是否显示为 `connected`。
+
+### MiMo-Code 和 OpenCode 1.x
+
+在客户端配置的 `mcp` 中添加本地服务。
+
+```json
+{
+  "mcp": {
+    "renderdoc": {
+      "type": "local",
+      "command": ["RENDERDOC_MCP_EXE"],
+      "enabled": true
+    }
+  }
+}
+```
+
+### DeepSeek Harness
+
+在 Desktop 设置中添加 stdio MCP 服务，填写可执行文件路径。使用 Cordis overlay 的 profile 可添加以下条目。
+
+```yaml
+- insert:
+    - id: mcp-renderdoc
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: renderdoc
+        transport: stdio
+        command: 'RENDERDOC_MCP_EXE'
+```
+
+例如将这段配置保存为 `renderdoc.cordis.yml`，再运行 `dsh tui --patch ./renderdoc.cordis.yml`。
+
+### macOS 客户端连接 Windows 回放机
+
+如果 Windows 回放机已有可用的 SSH 登录，可将 MCP 的 `command` 配置为 `ssh`，并将参数设为 `["-T", "-o", "BatchMode=yes", "SSH_HOST", "REMOTE_RENDERDOC_MCP_COMMAND"]`。将 `SSH_HOST` 替换为已配置的 SSH 主机别名，将 `REMOTE_RENDERDOC_MCP_COMMAND` 替换为能在回放机的默认 shell 中启动 MCP 服务的命令。OpenCode 和 MiMo-Code 把 `ssh` 和这些参数一并放入 `command` 数组。远端命令的 stdout 用于 MCP 消息。工具参数中的抓帧和输出路径由回放机解析。
+
+每个 stdio 进程维护自己的抓帧和 diff 状态。用 `open_capture` 打开回放机上的 `.rdc`，再调用 `get_capture_info` 或 `list_events`。进程重启或客户端重连后需重新打开抓帧。
+
 ## 从源码构建
 
-```bash
-cmake -B build -DRENDERDOC_DIR=<path-to-renderdoc-source>
-cmake --build build --config Release
+```powershell
+$renderDocSource = Read-Host 'RenderDoc source directory'
+$renderDocBuild = Read-Host 'RenderDoc build output directory'
+cmake -S . -B build/compat -A x64 -DBUILD_TESTING=ON "-DRENDERDOC_DIR=$renderDocSource" "-DRENDERDOC_BUILD_DIR=$renderDocBuild"
+cmake --build build/compat --config Release
+ctest --test-dir build/compat -C Release --output-on-failure
+cmake --install build/compat --config Release --prefix install/compat
 ```
+
+上述 Windows 示例需要 RenderDoc 源码及其 x64 构建产物。RenderDoc 头文件、链接库和运行时应来自同一个源码提交和构建。
 
 | 变量 | 必需 | 说明 |
 |------|------|------|
