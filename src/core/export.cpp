@@ -21,21 +21,22 @@ namespace {
 // Prevents path traversal attacks (e.g., "../../etc/sensitive").
 // Uses canonical path comparison rather than string-searching for ".." which
 // can be bypassed when traversed paths exist on disk.
-void validateOutputDir(const std::string& outputDir) {
-    auto absPath = fs::absolute(fs::path(outputDir)).lexically_normal();
+fs::path validateOutputDir(const std::string& outputDir) {
+    const auto dir = fs::u8path(outputDir);
     // Reject any raw ".." components in the user-provided path before resolution
-    auto rawNormal = fs::path(outputDir).lexically_normal().string();
+    auto rawNormal = dir.lexically_normal().u8string();
     if (rawNormal.find("..") != std::string::npos)
         throw CoreError(CoreError::Code::InvalidPath,
                         "Output directory must not contain path traversal (..): " + outputDir);
     // Additionally verify that the canonical path (after symlink resolution)
     // does not escape above the absolute base.
-    if (fs::exists(outputDir)) {
-        auto canonical = fs::canonical(fs::path(outputDir));
-        if (canonical.string().find("..") != std::string::npos)
+    if (fs::exists(dir)) {
+        auto canonical = fs::canonical(dir);
+        if (canonical.u8string().find("..") != std::string::npos)
             throw CoreError(CoreError::Code::InvalidPath,
                             "Output directory resolves outside expected area: " + outputDir);
     }
+    return dir;
 }
 
 // Sanitize a string for use in a filename (replace :: with __ and : with _).
@@ -60,7 +61,7 @@ ExportResult exportRenderTarget(const Session& session,
                                 int rtIndex,
                                 const std::string& outputDir)
 {
-    validateOutputDir(outputDir);
+    const auto dir = validateOutputDir(outputDir);
     auto* ctrl = session.controller();
 
     // Walk the action tree to find the current event and retrieve its output RT.
@@ -96,10 +97,10 @@ ExportResult exportRenderTarget(const Session& session,
                         " for event " + std::to_string(eventId));
 
     // Build output path.
-    fs::create_directories(outputDir);
+    fs::create_directories(dir);
     std::ostringstream filename;
     filename << "rt_" << eventId << "_" << rtIndex << ".png";
-    std::string outputPath = (fs::path(outputDir) / filename.str()).string();
+    std::string outputPath = (dir / filename.str()).u8string();
 
     // Save as PNG.
     TextureSave saveData = {};
@@ -125,6 +126,7 @@ ExportResult exportRenderTarget(const Session& session,
 
     ExportResult result;
     result.outputPath  = outputPath;
+    result.byteSize    = fs::file_size(fs::u8path(outputPath));
     result.eventId     = eventId;
     result.rtIndex     = rtIndex;
     result.width       = width;
@@ -141,16 +143,16 @@ ExportResult exportTexture(const Session& session,
                            uint32_t mip,
                            uint32_t layer)
 {
-    validateOutputDir(outputDir);
+    const auto dir = validateOutputDir(outputDir);
     auto* ctrl = session.controller();
 
     ::ResourceId rdcId = fromResourceId(id);
 
     // Build a safe filename from the resource ID.
     std::string idStr = "ResourceId__" + std::to_string(id);
-    fs::create_directories(outputDir);
+    fs::create_directories(dir);
     std::string filename = "tex_" + idStr + "_mip" + std::to_string(mip) + ".png";
-    std::string outputPath = (fs::path(outputDir) / filename).string();
+    std::string outputPath = (dir / filename).u8string();
 
     TextureSave saveData = {};
     saveData.resourceId          = rdcId;
@@ -166,6 +168,7 @@ ExportResult exportTexture(const Session& session,
 
     ExportResult result;
     result.outputPath = outputPath;
+    result.byteSize   = fs::file_size(fs::u8path(outputPath));
     result.resourceId = id;
     result.mip        = mip;
     result.layer      = layer;
@@ -180,7 +183,7 @@ ExportResult exportBuffer(const Session& session,
                           uint64_t offset,
                           uint64_t size)
 {
-    validateOutputDir(outputDir);
+    const auto dir = validateOutputDir(outputDir);
     auto* ctrl = session.controller();
 
     ::ResourceId rdcId = fromResourceId(id);
@@ -188,10 +191,11 @@ ExportResult exportBuffer(const Session& session,
 
     // Build a safe filename from the resource ID.
     std::string idStr = "ResourceId__" + std::to_string(id);
-    fs::create_directories(outputDir);
-    std::string outputPath = (fs::path(outputDir) / ("buf_" + idStr + ".bin")).string();
+    fs::create_directories(dir);
+    const auto file = dir / ("buf_" + idStr + ".bin");
+    const auto outputPath = file.u8string();
 
-    std::ofstream ofs(outputPath, std::ios::binary);
+    std::ofstream ofs(file, std::ios::binary);
     if (!ofs)
         throw CoreError(CoreError::Code::ExportFailed,
                         "Failed to open output file: " + outputPath);

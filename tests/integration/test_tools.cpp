@@ -396,12 +396,10 @@ TEST_F(RenderdocToolTest, ExportRenderTarget_CreatesPNG)
 {
     s_registry.callTool("goto_event", ToolContext{s_session, s_diffSession}, {{"eventId", s_firstDrawEventId}});
     auto result = s_registry.callTool("export_render_target", ToolContext{s_session, s_diffSession}, json::object());
-    if(result.contains("path"))
-    {
-        std::string path = result["path"].get<std::string>();
-        EXPECT_TRUE(fs::exists(path));
-        EXPECT_GT(fs::file_size(path), 0u);
-    }
+    const auto path = fs::u8path(result.at("path").get<std::string>());
+    ASSERT_TRUE(fs::is_regular_file(path));
+    EXPECT_GT(fs::file_size(path), 0u);
+    EXPECT_EQ(result.at("byteSize"), fs::file_size(path));
 }
 
 // -- export_texture -----------------------------------------------------------

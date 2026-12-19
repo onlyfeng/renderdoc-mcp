@@ -462,7 +462,7 @@ static void cmdShaderBuild(Session& session, const std::vector<std::string>& pos
 
     // Read source file
     std::string sourceFile = positional[0];
-    std::ifstream f(sourceFile);
+    std::ifstream f(std::filesystem::u8path(sourceFile));
     if (!f) {
         std::cerr << "error: cannot open '" << sourceFile << "'\n";
         std::exit(1);
@@ -567,7 +567,7 @@ static int cmdMesh(Session& session, const std::vector<std::string>& positional,
         std::string obj = meshToObj(data);
         std::cout << obj;
         if (!outputFile.empty()) {
-            std::ofstream f(outputFile);
+            std::ofstream f(std::filesystem::u8path(outputFile));
             if (!f) {
                 std::cerr << "error: cannot write to '" << outputFile << "'\n";
                 return 1;

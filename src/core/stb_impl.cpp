@@ -1,6 +1,11 @@
 // Dedicated translation unit for stb_image implementations.
 // These macros must appear in exactly one .cpp file.
 
+#ifdef _WIN32
+#define STBI_WINDOWS_UTF8
+#define STBIW_WINDOWS_UTF8
+#endif
+
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
