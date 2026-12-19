@@ -345,6 +345,29 @@ TEST_F(ProtocolTest, ToolsListComplete)
         << "Expected 59 tools, got " << tools.size();
 }
 
+TEST_F(ProtocolTest, CaptureReadinessArguments)
+{
+    auto invoke = [&](json args) {
+        args["exePath"] = u8"missing-\u6e32\u67d3/app.exe";
+        return send(makeRequest("tools/call", {{"name", "capture_frame"}, {"arguments", args}}));
+    };
+    auto valid = invoke({{"targetName", "view"}, {"readyTimeoutMs", 5000},
+                         {"readyFile", u8"\u573a\u666f.ready"}, {"delayFrames", 0}});
+    ASSERT_TRUE(valid.has_value());
+    ASSERT_TRUE(valid->contains("result"));
+    EXPECT_TRUE(valid->at("result").value("isError", false));
+    EXPECT_NE(valid->dump().find(u8"missing-\u6e32\u67d3"), std::string::npos);
+
+    for (json invalid : {json{{"readyFile", ""}}, json{{"targetName", ""}},
+                         json{{"readyTimeoutMs", 0}}, json{{"readyTimeoutMs", 4294967296ULL}},
+                         json{{"delayFrames", -1}}, json{{"delayFrames", 1.5}}}) {
+        auto resp = invoke(invalid);
+        ASSERT_TRUE(resp.has_value());
+        ASSERT_TRUE(resp->contains("error"));
+        EXPECT_EQ(resp->at("error").at("code"), -32602);
+    }
+}
+
 TEST_F(ProtocolTest, ParseError_MalformedJson)
 {
     // Write raw malformed JSON directly

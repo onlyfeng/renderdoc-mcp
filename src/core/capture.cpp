@@ -1,4 +1,5 @@
 #include "core/capture.h"
+#include "core/capture_control.h"
 #include "core/errors.h"
 #include "core/session.h"
 
@@ -6,9 +7,9 @@
 
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <string>
-#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -26,11 +27,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string generateOutputPath(const std::string& exePath) {
+fs::path generateOutputPath(const fs::path& exePath) {
     auto tempDir = fs::temp_directory_path() / "renderdoc-mcp";
-    fs::create_directories(tempDir);
 
-    auto exeName = fs::path(exePath).stem().string();
+    auto exeName = exePath.stem().u8string();
 
     auto now = std::chrono::system_clock::now();
     auto timeT = std::chrono::system_clock::to_time_t(now);
@@ -44,7 +44,7 @@ std::string generateOutputPath(const std::string& exePath) {
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm);
 
-    return (tempDir / (exeName + "_" + buf + ".rdc")).string();
+    return tempDir / fs::u8path(exeName + "_" + buf + ".rdc");
 }
 
 CaptureOptions makeDefaultOptions() {
@@ -63,31 +63,6 @@ CaptureOptions makeDefaultOptions() {
     opts.debugOutputMute = true;
     opts.softMemoryLimit = 0;
     return opts;
-}
-
-// Search for the newest .rdc file matching exeName in the given directories.
-std::string findNewestCapture(const std::string& exeName,
-                              const std::vector<fs::path>& searchDirs) {
-    std::string found;
-    fs::file_time_type newestTime{};
-    for (const auto& dir : searchDirs) {
-        if (!fs::exists(dir)) continue;
-        for (const auto& entry : fs::directory_iterator(dir)) {
-            if (entry.path().extension() != ".rdc") continue;
-            auto name = entry.path().filename().string();
-            // Match filenames that start with exeName or contain exeName preceded by
-            // a separator, to avoid overly broad substring matches.
-            auto pos = name.find(exeName);
-            if (pos == std::string::npos) continue;
-            if (pos != 0 && name[pos - 1] != '_' && name[pos - 1] != '-') continue;
-            auto ftime = entry.last_write_time();
-            if (found.empty() || ftime > newestTime) {
-                found = entry.path().string();
-                newestTime = ftime;
-            }
-        }
-    }
-    return found;
 }
 
 fs::path currentExecutablePath() {
@@ -141,41 +116,51 @@ fs::path renderDocRuntimeDir() {
 } // anonymous namespace
 
 CaptureResult captureFrame(Session& session, const CaptureRequest& req) {
-    // 1. Validate inputs
-    if (!fs::exists(req.exePath))
+    for (const auto* arg : {&req.exePath, &req.workingDir, &req.cmdLine,
+                            &req.outputPath, &req.readyFile, &req.targetName}) {
+        if (arg->find('\0') != std::string::npos)
+            throw CoreError(CoreError::Code::InvalidPath, "Capture arguments cannot contain NUL");
+    }
+    if (uint64_t(req.delayFrames) * 16 >= req.readyTimeoutMs)
+        throw CoreError(CoreError::Code::InternalError,
+                        "readyTimeoutMs must exceed the requested delay (16 ms per frame)");
+
+    // JSON and RenderDoc use UTF-8. Keep native paths at the filesystem boundary.
+    const auto exe = fs::absolute(fs::u8path(req.exePath));
+    if (!fs::is_regular_file(exe))
         throw CoreError(CoreError::Code::FileNotFound,
                         "Target executable not found: " + req.exePath);
 
-    std::string workingDir = req.workingDir;
-    if (workingDir.empty())
-        workingDir = fs::path(req.exePath).parent_path().string();
-
+    const auto workingDir = req.workingDir.empty() ? exe.parent_path()
+                                                  : fs::absolute(fs::u8path(req.workingDir));
     if (!fs::is_directory(workingDir))
-        throw CoreError(CoreError::Code::InternalError,
-                        "Working directory not found: " + workingDir);
+        throw CoreError(CoreError::Code::InvalidPath,
+                        "Working directory not found: " + workingDir.u8string());
 
-    // 2. Generate output path
-    std::string outputPath = req.outputPath;
-    if (outputPath.empty())
-        outputPath = generateOutputPath(req.exePath);
+    const auto output = req.outputPath.empty() ? generateOutputPath(exe)
+                                               : fs::absolute(fs::u8path(req.outputPath));
+    if (output.filename().empty() || fs::is_directory(output) ||
+        (fs::exists(output) && fs::equivalent(output, exe)))
+        throw CoreError(CoreError::Code::InvalidPath, "Invalid output path: " + output.u8string());
 
-    auto outputDir = fs::path(outputPath).parent_path();
-    if (!outputDir.empty())
-        fs::create_directories(outputDir);
+    fs::path readyFile;
+    if (!req.readyFile.empty()) {
+        readyFile = workingDir / fs::u8path(req.readyFile);
+        if (readyFile.lexically_normal() == output.lexically_normal())
+            throw CoreError(CoreError::Code::InvalidPath,
+                            "Ready file and capture output must be different");
+        if (fs::exists(readyFile))
+            throw CoreError(CoreError::Code::InvalidPath,
+                            "Ready file already exists, use a fresh path: " + readyFile.u8string());
+    }
+    fs::create_directories(output.parent_path());
+    auto captureTemplate = output;
+    if (captureTemplate.extension() == ".rdc")
+        captureTemplate.replace_extension();
 
-    // 3. Configure capture options
     auto opts = makeDefaultOptions();
-
-    // Capture file template (RenderDoc appends _frameN.rdc)
-    std::string captureTemplate = outputPath;
-    if (captureTemplate.size() > 4 &&
-        captureTemplate.substr(captureTemplate.size() - 4) == ".rdc")
-        captureTemplate = captureTemplate.substr(0, captureTemplate.size() - 4);
-
-    // 4. Ensure replay is initialized
     session.ensureReplayInitialized();
 
-    // 5. Launch and inject
     rdcarray<EnvironmentModification> envMods;
     EnvironmentModification enableVk;
     enableVk.mod = EnvMod::Set;
@@ -188,16 +173,16 @@ CaptureResult captureFrame(Session& session, const CaptureRequest& req) {
     implicitLayerPath.mod = EnvMod::Set;
     implicitLayerPath.sep = EnvSep::NoSep;
     implicitLayerPath.name = "VK_IMPLICIT_LAYER_PATH";
-    const std::string runtimeDir = renderDocRuntimeDir().string();
+    const std::string runtimeDir = renderDocRuntimeDir().u8string();
     implicitLayerPath.value = runtimeDir.c_str();
     envMods.push_back(implicitLayerPath);
 
     ExecuteResult execResult = RENDERDOC_ExecuteAndInject(
-        rdcstr(req.exePath.c_str()),
-        rdcstr(workingDir.c_str()),
+        rdcstr(exe.u8string().c_str()),
+        rdcstr(workingDir.u8string().c_str()),
         rdcstr(req.cmdLine.c_str()),
         envMods,
-        rdcstr(captureTemplate.c_str()),
+        rdcstr(captureTemplate.u8string().c_str()),
         opts,
         false
     );
@@ -207,148 +192,26 @@ CaptureResult captureFrame(Session& session, const CaptureRequest& req) {
                         "Failed to launch and inject: " +
                         std::string(execResult.result.Message().c_str()));
 
-    // 6. Connect target control.
-    // Wait for the target process to initialize after injection.
-    // NOTE: The 2-second sleep and ident guessing below are heuristics required
-    // because the RenderDoc API does not provide a reliable synchronization
-    // mechanism for post-injection readiness. This is known tech debt.
-    std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+    auto result = detail::waitForCapture(execResult.ident, req, readyFile, [](uint32_t ident) {
+        return RENDERDOC_CreateTargetControl(rdcstr(), ident, rdcstr("renderdoc-mcp"), false);
+    });
 
-    // The actual target ident may differ from what ExecuteAndInject returns
-    // (typically ident+1). Try nearby values.
-    ITargetControl* ctrl = nullptr;
-    uint32_t targetIdent = execResult.ident;
-    {
-        uint32_t candidates[] = {
-            execResult.ident + 1,
-            execResult.ident + 2,
-            execResult.ident,
-            execResult.ident > 0 ? execResult.ident - 1 : 0,
-        };
-        for (uint32_t candidate : candidates) {
-            if (candidate == 0) continue;
-            ctrl = RENDERDOC_CreateTargetControl(
-                rdcstr(), candidate, rdcstr("renderdoc-mcp"), true);
-            if (ctrl) {
-                targetIdent = candidate;
-                break;
-            }
-        }
-        if (!ctrl) {
-            // Extended retry for multi-process apps (e.g. Chrome GPU process)
-            for (int attempt = 0; attempt < 15; ++attempt) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(2000));
-                // Try wider ident range for child processes
-                for (uint32_t offset = 0; offset <= 10; ++offset) {
-                    uint32_t tryIdent = execResult.ident + offset;
-                    ctrl = RENDERDOC_CreateTargetControl(
-                        rdcstr(), tryIdent, rdcstr("renderdoc-mcp"), true);
-                    if (ctrl) {
-                        targetIdent = tryIdent;
-                        break;
-                    }
-                    if (offset > 0 && execResult.ident > offset) {
-                        tryIdent = execResult.ident - offset;
-                        ctrl = RENDERDOC_CreateTargetControl(
-                            rdcstr(), tryIdent, rdcstr("renderdoc-mcp"), true);
-                        if (ctrl) {
-                            targetIdent = tryIdent;
-                            break;
-                        }
-                    }
-                }
-                if (ctrl) break;
-            }
-        }
-    }
+    // A directory search can pick up another launch's capture, even after a timeout.
+    const auto source = fs::u8path(result.capturePath);
+    if (!fs::is_regular_file(source))
+        throw CoreError(CoreError::Code::FileNotFound,
+                        "Reported capture file not found: " + result.capturePath);
+    // The application may have created the output while we were waiting, e.g.
+    // through a different spelling of the same signal path on Windows.
+    if (fs::exists(output) && (fs::equivalent(output, exe) ||
+        (!readyFile.empty() && fs::exists(readyFile) && fs::equivalent(output, readyFile))))
+        throw CoreError(CoreError::Code::InvalidPath, "Invalid output path: " + output.u8string());
+    if (!fs::exists(output) || !fs::equivalent(source, output))
+        fs::copy_file(source, output, fs::copy_options::overwrite_existing);
 
-    if (!ctrl)
-        throw CoreError(CoreError::Code::InternalError,
-                        "Failed to connect to target process");
-
-    // RAII guard for ctrl->Shutdown() — single cleanup path, no manual Shutdown()
-    struct CtrlGuard {
-        ITargetControl* c;
-        ~CtrlGuard() { if (c) c->Shutdown(); }
-    };
-
-    std::string foundCapture;
-    uint32_t pid = 0;
-    {
-        CtrlGuard guard{ctrl};
-
-        pid = ctrl->GetPID();
-
-        // 7. Wait for delayFrames, then trigger capture.
-        {
-            uint32_t waitMs = req.delayFrames * 16; // ~16ms per frame at 60fps
-            if (waitMs < 2000) waitMs = 2000;       // minimum 2s for API init
-            auto waitUntil = std::chrono::steady_clock::now() +
-                             std::chrono::milliseconds(waitMs);
-            while (std::chrono::steady_clock::now() < waitUntil) {
-                if (!ctrl->Connected())
-                    throw CoreError(CoreError::Code::InternalError,
-                                    "Target process exited during wait");
-                TargetControlMessage msg = ctrl->ReceiveMessage(nullptr);
-                if (msg.type == TargetControlMessageType::Disconnected)
-                    throw CoreError(CoreError::Code::InternalError,
-                                    "Target process disconnected during wait");
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            }
-        }
-
-        ctrl->TriggerCapture(1);
-
-        // 8. Poll for NewCapture message
-        bool captured = false;
-        std::string captureMsgPath; // path from NewCapture message (preferred)
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (!ctrl->Connected())
-                break;
-
-            TargetControlMessage msg = ctrl->ReceiveMessage(nullptr);
-
-            if (msg.type == TargetControlMessageType::NewCapture) {
-                captured = true;
-                captureMsgPath = std::string(msg.newCapture.path.c_str());
-                break;
-            }
-            if (msg.type == TargetControlMessageType::Disconnected)
-                break;
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-
-        // 9. Find the capture file on disk.
-        // Prefer the path from the NewCapture message (avoids filesystem race).
-        // Fall back to scanning directories if the message path is unavailable.
-        if (!captureMsgPath.empty() && fs::exists(captureMsgPath)) {
-            foundCapture = captureMsgPath;
-        } else {
-            auto exeName = fs::path(req.exePath).stem().string();
-            std::vector<fs::path> searchDirs = {
-                fs::path(captureTemplate).parent_path(),
-                fs::temp_directory_path() / "RenderDoc",
-            };
-            foundCapture = findNewestCapture(exeName, searchDirs);
-        }
-
-        if (foundCapture.empty())
-            throw CoreError(CoreError::Code::InternalError,
-                            captured ? "Capture completed but file not found on disk"
-                                     : "Capture timed out and no capture file found");
-
-        if (foundCapture != outputPath)
-            fs::copy_file(foundCapture, outputPath, fs::copy_options::overwrite_existing);
-
-    } // 10. guard destructor calls ctrl->Shutdown()
-
-    // 11. Auto-open the capture
-    session.open(outputPath);
-
-    return CaptureResult{outputPath, pid};
+    result.capturePath = output.u8string();
+    session.open(result.capturePath);
+    return result;
 }
 
 } // namespace renderdoc::core

@@ -35,6 +35,7 @@ if(RENDERDOC_DIR)
         src/core/pipeline.cpp
         src/core/export.cpp
         src/core/capture.cpp
+        src/core/capture_control.cpp
         src/core/renderdoc_tostr_anchor.cpp
         src/core/pixel.cpp
         src/core/debug.cpp
@@ -135,6 +136,9 @@ if(RENDERDOC_DIR)
     # renderdoc-cli — one-shot compound-command CLI
     add_executable(renderdoc-cli src/cli/main.cpp src/cli/cli_parse.cpp src/core/replay_marker.cpp)
     target_link_libraries(renderdoc-cli PRIVATE renderdoc-core)
+    if(MINGW)
+        target_link_options(renderdoc-cli PRIVATE -municode)
+    endif()
 
     # Locate RenderDoc runtime files for local execution and packaging.
     if(RENDERDOC_BUILD_DIR)

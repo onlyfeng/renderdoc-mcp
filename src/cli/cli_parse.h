@@ -18,6 +18,9 @@ struct Args {
     std::string workingDir;
     std::string cmdLineArgs;
     uint32_t delayFrames = 100;
+    std::string targetName;
+    std::string readyFile;
+    uint32_t readyTimeoutMs = 120000;
     // Phase 1 additions
     uint32_t targetIndex = 0;
     uint32_t mipLevel = 0;

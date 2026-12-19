@@ -29,13 +29,15 @@ Every analysis task follows this flow:
 
 From file: call `open_capture` with the `.rdc` path.
 
-From app: call `capture_frame` to launch the app, inject RenderDoc, capture a frame, and auto-open it.
+For a live app, use `capture_frame` to launch and auto-open a frame. It follows children reported by RenderDoc and waits for a supported, presenting API. Specify `targetName` for multiple renderers. Check the returned `pid`, `targetName` and `frameNumber` against the intended target.
+
+For a scene-specific frame, pass `readyFile` only if the app or test harness creates a fresh regular file at scene readiness. Relative paths use `workingDir`. Leave the signal in place through capture. Set `readyTimeoutMs` for long loads (default 120000) and allow the client time for the capture notification and replay. The optional `delayFrames` estimates 16 ms per frame after readiness and defaults to 0 with a signal or 100 without.
 
 Verification: check the returned event count. If it is `0`, the capture is empty and you should report that immediately.
 
 Error recovery:
 - If `open_capture` fails, verify the path exists and points to a valid `.rdc` file.
-- If `capture_frame` fails, check the executable path, whether the app needs admin privileges, whether it exits immediately, and whether `delayFrames` should be increased.
+- If `capture_frame` fails, check the executable path, reported target name, API presentation and signal path. Check for an early exit or an unsupported capture environment before retrying.
 
 ### Initial Context Gathering
 
@@ -214,7 +216,7 @@ Apply these checks throughout the analysis:
 | `open_capture` file not found | Verify the path and ask for the correct file if needed |
 | `open_capture` invalid file | The file may be corrupted or not be an `.rdc`; ask for a new capture |
 | `capture_frame` app exits immediately | Check `cmdLine`, `workingDir`, and startup requirements |
-| `capture_frame` no frame captured | Increase `delayFrames` and verify the app actually renders to a window |
+| `capture_frame` no frame captured | Verify the target is presenting, the optional signal is fresh and the readiness budget covers scene load and delay |
 | `get_shader` empty result | No shader is bound for that stage at this event; try another stage or event |
 | `get_pipeline_state` no render target | Some draws do not output to render targets; inspect draw flags |
 | `export_render_target` index out of range | Check how many render targets are bound and use a valid index from `0` to `7` |

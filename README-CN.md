@@ -42,6 +42,31 @@ renderdoc-mcp 是一个基于 RenderDoc Replay API 的 MCP Server 和 CLI，提�
 | `skills/renderdoc-mcp/` | Codex 工作流 skill |
 | `install-codex.ps1` | Codex Desktop 一键安装脚本 |
 
+## 场景就绪后抓帧
+
+`capture_frame` 跟踪本次启动的程序及 RenderDoc 上报的子进程，等待受支持的图形 API 向交换链提交画面。启动器上报子进程后可以退出。多个进程都在渲染时，用 `targetName` 指定目标。
+
+```json
+{
+  "exePath": "C:/Demo/Launcher.exe",
+  "workingDir": "C:/Demo",
+  "targetName": "Renderer",
+  "readyFile": "信号/场景-42.ready",
+  "readyTimeoutMs": 180000,
+  "outputPath": "C:/Captures/场景-42.rdc"
+}
+```
+
+`readyFile` 是可选信号。应用或测试脚本在场景就绪时创建这个文件，并保留到抓帧完成。每轮请使用新路径，文件已存在时工具会在启动前报错。相对路径以工作目录为准，默认是可执行文件所在目录。工具只检查文件状态，不写入或删除它。
+
+等待就绪的默认上限为 120,000 毫秒，含就绪后的可选延迟 `delayFrames`。延迟按每帧 16 毫秒估算，传入就绪文件时默认值为 0，否则为 100。触发后另等最多 60 秒接收所选进程的抓帧通知。MCP 客户端的调用超时需覆盖两段等待和回放时间。返回结果包括 `pid`、`targetName`、`frameNumber` 和 `path`。RenderDoc 可能把进程名中的标点及非 ASCII 字节显示为下划线。Windows 文件路径支持中文。
+
+命令行也支持这些参数。
+
+```sh
+renderdoc-cli capture C:/Demo/Launcher.exe --target-name Renderer --ready-file 信号/场景-42.ready --ready-timeout-ms 180000 -o C:/Captures/场景-42.rdc
+```
+
 ## 客户端配置
 
 本分支通过 stdio 支持 MCP `2026-07-28`（`server/discover`）以及 `2025-11-25`、`2025-06-18`、`2025-03-26`（`initialize`）。配置时将 `RENDERDOC_MCP_EXE` 替换为从本分支构建的可执行文件的绝对路径，并将配套的 `renderdoc.dll` 留在同一目录。
