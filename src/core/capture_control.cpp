@@ -25,7 +25,7 @@ struct Target {
     uint32_t ident;
     uint32_t expectedPid;
     std::unique_ptr<ITargetControl, Shutdown> control;
-    unsigned attempts = 0;
+    std::chrono::milliseconds retryDelay = 50ms;
     Clock::time_point retryAt{};
     std::string name;
     std::set<std::string> presenting;
@@ -108,12 +108,11 @@ CaptureResult waitForCapture(uint32_t rootIdent, const CaptureRequest& req,
                     continue;
                 ctrl.reset(connect(target.ident));
                 if (!ctrl) {
-                    if (++target.attempts < 3) {
-                        target.retryAt = Clock::now() + 50ms;
-                        continue;
-                    }
-                    diagnostic = "Could not connect to target " + std::to_string(target.ident);
-                    targets.erase(current);
+                    // The control ID may be announced before the connection is
+                    // ready. Back off per target without delaying its siblings.
+                    target.retryAt = Clock::now() + target.retryDelay;
+                    if (target.retryDelay < 800ms)
+                        target.retryDelay *= 2;
                     continue;
                 }
                 if (!ctrl->GetBusyClient().empty()) {
@@ -171,6 +170,12 @@ CaptureResult waitForCapture(uint32_t rootIdent, const CaptureRequest& req,
     if (!wanted.empty()) reason += " on " + req.targetName;
     if (!readyFile.empty() && !std::filesystem::is_regular_file(readyFile))
         reason += " and ready file " + readyFile.u8string();
+    for (const auto& target : targets) {
+        if (!target.control) {
+            reason += ". Could not connect to target " + std::to_string(target.ident);
+            break;
+        }
+    }
     if (!diagnostic.empty()) reason += ". " + diagnostic;
     throw CoreError(CoreError::Code::TargetNotFound, reason);
 }

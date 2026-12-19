@@ -7,6 +7,7 @@
 #include <chrono>
 #include <deque>
 #include <fstream>
+#include <map>
 
 namespace {
 using namespace renderdoc::core;
@@ -79,6 +80,7 @@ protected:
     CaptureRequest req;
     FakeTarget root{10, "launcher"}, middle{20, "splash"}, renderer{30, "view_app"};
     std::vector<uint32_t> connections;
+    std::map<uint32_t, unsigned> unavailable;
     CaptureControl() {
         req.delayFrames = 0;
         req.readyTimeoutMs = 2000;
@@ -87,6 +89,10 @@ protected:
         return renderdoc::core::detail::waitForCapture(1, req, signal,
             [&](uint32_t id) -> ITargetControl* {
                 connections.push_back(id);
+                if (unavailable[id]) {
+                    --unavailable[id];
+                    return nullptr;
+                }
                 if (id == 1) return &root;
                 if (id == 7) return &middle;
                 if (id == 20) return &renderer;
@@ -109,6 +115,36 @@ TEST_F(CaptureControl, FollowsNestedChildrenAndSurvivesLauncherExit) {
     EXPECT_EQ(root.triggers + middle.triggers, 0u);
     EXPECT_EQ(renderer.triggers, 1u);
     EXPECT_EQ(root.shutdowns + middle.shutdowns + renderer.shutdowns, 3u);
+}
+
+TEST_F(CaptureControl, RetriesUnavailableLauncherAndChildUntilReady) {
+    req.readyTimeoutMs = 5000;
+    unavailable = {{1, 3}, {20, 3}};
+    root.messages = {child(20, 30), message(Kind::Disconnected)};
+    renderer.messages = {api(true, true)};
+    EXPECT_EQ(capture().pid, 30u);
+    EXPECT_EQ(connections, (std::vector<uint32_t>{1, 1, 1, 1, 20, 20, 20, 20}));
+    EXPECT_EQ(renderer.triggers, 1u);
+}
+
+TEST_F(CaptureControl, DoesNotBlockOtherTargetsWhileRetrying) {
+    unavailable[7] = 100;
+    root.messages = {child(7, 20), child(20, 30)};
+    renderer.messages = {api(true, true)};
+    EXPECT_EQ(capture().pid, 30u);
+    EXPECT_EQ(middle.triggers, 0u);
+}
+
+TEST_F(CaptureControl, StopsRetryingAtDeadline) {
+    req.readyTimeoutMs = 200;
+    unavailable[1] = 100;
+    try {
+        capture();
+        ADD_FAILURE() << "Expected readiness timeout";
+    } catch (const CoreError& e) {
+        EXPECT_NE(std::string(e.what()).find("timed out"), std::string::npos);
+    }
+    EXPECT_EQ(root.triggers, 0u);
 }
 
 TEST_F(CaptureControl, FiltersPresentingLauncherAndDrainsPriorCapture) {
@@ -137,6 +173,7 @@ TEST_F(CaptureControl, RejectsReusedChildIdAndBusyTarget) {
     middle.busy = true;
     middle.messages = renderer.messages = {api(true, true)};
     EXPECT_THROW(capture(), CoreError);
+    EXPECT_EQ(connections, (std::vector<uint32_t>{1, 7, 20}));
     EXPECT_EQ(root.triggers + middle.triggers + renderer.triggers, 0u);
     EXPECT_EQ(root.shutdowns + middle.shutdowns + renderer.shutdowns, 3u);
 }
