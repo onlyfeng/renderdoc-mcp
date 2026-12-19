@@ -42,6 +42,31 @@ Get the latest package from [GitHub Releases](https://github.com/JiaboLi-GitHub/
 | `skills/renderdoc-mcp/` | Codex workflow skill |
 | `install-codex.ps1` | One-click Codex Desktop installer |
 
+## Capture after scene load
+
+`capture_frame` follows the launched process and the children reported by RenderDoc. It waits for a supported API presenting to a swapchain. A launcher can keep running or exit after reporting its children. Use `targetName` when several processes present frames.
+
+```json
+{
+  "exePath": "C:/Demo/Launcher.exe",
+  "workingDir": "C:/Demo",
+  "targetName": "Renderer",
+  "readyFile": "signals/scene-42.ready",
+  "readyTimeoutMs": 180000,
+  "outputPath": "C:/Captures/scene-42.rdc"
+}
+```
+
+The application or test harness must create the optional file when the scene is ready. Use a fresh path for each run and leave the file in place until capture. Relative signal paths resolve against the working directory (by default the executable's directory). Existing signals fail before launch. The tool neither writes nor deletes the signal.
+
+The default readiness budget is 120,000 ms. It includes the optional `delayFrames` after both conditions hold (an estimate of 16 ms per frame, default 0 with a signal or 100 without). After triggering, the tool waits up to 60 seconds for the selected target's capture notification. Set the MCP client's call timeout to allow for both waits and replay. The result includes `pid`, `targetName`, `frameNumber` and `path`. RenderDoc can replace punctuation and non-ASCII bytes in target names with underscores. Windows paths support Unicode.
+
+The same options work in the CLI.
+
+```sh
+renderdoc-cli capture C:/Demo/Launcher.exe --target-name Renderer --ready-file signals/scene-42.ready --ready-timeout-ms 180000 -o C:/Captures/scene-42.rdc
+```
+
 ## Client Configuration
 
 The `dev/compat` branch serves MCP `2026-07-28` and the initialization-based revisions `2025-11-25`, `2025-06-18`, and `2025-03-26` over stdio. Use the executable built from this branch, with its matching RenderDoc runtime beside it. The [client setup guide](README-CN.md#客户端配置) also includes OpenCode, MiMo-Code, DeepSeek Harness, and SSH stdio examples for a macOS client using a Windows replay host.

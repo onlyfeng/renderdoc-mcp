@@ -376,8 +376,8 @@ ImageCompareResult diffFramebuffer(DiffSession& session,
     fs::path tmpDir = fs::temp_directory_path() / "renderdoc_diff";
     fs::create_directories(tmpDir);
 
-    std::string pathA = (tmpDir / ("diff_A_" + std::to_string(eidA) + "_rt" + std::to_string(target) + ".png")).string();
-    std::string pathB = (tmpDir / ("diff_B_" + std::to_string(eidB) + "_rt" + std::to_string(target) + ".png")).string();
+    std::string pathA = (tmpDir / ("diff_A_" + std::to_string(eidA) + "_rt" + std::to_string(target) + ".png")).u8string();
+    std::string pathB = (tmpDir / ("diff_B_" + std::to_string(eidB) + "_rt" + std::to_string(target) + ".png")).u8string();
 
     // Save A
     {

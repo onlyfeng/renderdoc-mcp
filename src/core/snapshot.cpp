@@ -1,6 +1,7 @@
 #include "core/snapshot.h"
 #include "core/constants.h"
 #include "core/errors.h"
+#include "core/events.h"
 #include "core/export.h"
 #include "core/pipeline.h"
 #include "core/resource_id.h"
@@ -40,22 +41,24 @@ SnapshotResult exportSnapshot(Session& session, uint32_t eventId,
                               const std::string& outputDir,
                               std::function<std::string(const PipelineState&)> pipelineSerializer) {
     // Validate output directory for path traversal
-    auto rawNormal = fs::path(outputDir).lexically_normal().string();
+    const auto dir = fs::u8path(outputDir);
+    auto rawNormal = dir.lexically_normal().u8string();
     if (rawNormal.find("..") != std::string::npos)
         throw CoreError(CoreError::Code::InvalidPath,
                         "Output directory must not contain path traversal (..): " + outputDir);
-    if (fs::exists(outputDir)) {
-        auto canonical = fs::canonical(fs::path(outputDir));
-        if (canonical.string().find("..") != std::string::npos)
+    if (fs::exists(dir)) {
+        auto canonical = fs::canonical(dir);
+        if (canonical.u8string().find("..") != std::string::npos)
             throw CoreError(CoreError::Code::InvalidPath,
                             "Output directory resolves outside expected area: " + outputDir);
     }
 
     auto* ctrl = session.controller();
 
-    ctrl->SetFrameEvent(eventId, true);
+    // Render target export uses the session's selected event.
+    gotoEvent(session, eventId);
 
-    fs::create_directories(outputDir);
+    fs::create_directories(dir);
 
     SnapshotResult result;
 
@@ -63,12 +66,12 @@ SnapshotResult exportSnapshot(Session& session, uint32_t eventId,
     try {
         PipelineState pipeState = getPipelineState(session, eventId);
         std::string pipeJson = pipelineSerializer(pipeState);
-        std::string pipePath = (fs::path(outputDir) / "pipeline.json").string();
+        const auto pipePath = dir / "pipeline.json";
         std::ofstream ofs(pipePath);
         if (ofs) {
             ofs << pipeJson;
             ofs.close();
-            result.files.push_back(pipePath);
+            result.files.push_back(pipePath.u8string());
         } else {
             result.errors.push_back("Failed to write pipeline.json");
         }
@@ -87,12 +90,12 @@ SnapshotResult exportSnapshot(Session& session, uint32_t eventId,
             ShaderDisassembly disasm = getShaderDisassembly(session, stage, eventId);
             if (!disasm.disassembly.empty()) {
                 std::string filename = "shader_" + stageToFileSuffix(stage) + ".txt";
-                std::string path = (fs::path(outputDir) / filename).string();
+                const auto path = dir / filename;
                 std::ofstream ofs(path);
                 if (ofs) {
                     ofs << disasm.disassembly;
                     ofs.close();
-                    result.files.push_back(path);
+                    result.files.push_back(path.u8string());
                 }
             }
         } catch (const CoreError& e) {
@@ -111,10 +114,10 @@ SnapshotResult exportSnapshot(Session& session, uint32_t eventId,
             if (!exp.outputPath.empty()) {
                 // Rename to color{i}.png for snapshot convention.
                 std::string targetName = "color" + std::to_string(i) + ".png";
-                std::string targetPath = (fs::path(outputDir) / targetName).string();
+                const auto targetPath = dir / targetName;
                 try {
-                    fs::rename(exp.outputPath, targetPath);
-                    result.files.push_back(targetPath);
+                    fs::rename(fs::u8path(exp.outputPath), targetPath);
+                    result.files.push_back(targetPath.u8string());
                 } catch (const std::exception&) {
                     // If rename fails, keep original path.
                     result.files.push_back(exp.outputPath);
@@ -158,10 +161,10 @@ SnapshotResult exportSnapshot(Session& session, uint32_t eventId,
 
                 ExportResult exp = exportTexture(session, rawDepthId, outputDir);
                 if (!exp.outputPath.empty()) {
-                    std::string depthPath = (fs::path(outputDir) / "depth.png").string();
+                    const auto depthPath = dir / "depth.png";
                     try {
-                        fs::rename(exp.outputPath, depthPath);
-                        result.files.push_back(depthPath);
+                        fs::rename(fs::u8path(exp.outputPath), depthPath);
+                        result.files.push_back(depthPath.u8string());
                     } catch (...) {
                         result.files.push_back(exp.outputPath);
                     }
@@ -186,19 +189,19 @@ SnapshotResult exportSnapshot(Session& session, uint32_t eventId,
 
         auto filesArr = nlohmann::json::array();
         for (const auto& f : result.files)
-            filesArr.push_back(fs::path(f).filename().string());
+            filesArr.push_back(fs::u8path(f).filename().u8string());
         manifest["files"] = filesArr;
 
         if (!result.errors.empty())
             manifest["errors"] = result.errors;
 
-        std::string manifestPath = (fs::path(outputDir) / "manifest.json").string();
+        const auto manifestPath = dir / "manifest.json";
         std::ofstream ofs(manifestPath);
         if (ofs) {
             ofs << manifest.dump(2);
             ofs.close();
-            result.manifestPath = manifestPath;
-            result.files.push_back(manifestPath);
+            result.manifestPath = manifestPath.u8string();
+            result.files.push_back(result.manifestPath);
         } else {
             result.errors.push_back("Failed to write manifest.json");
         }

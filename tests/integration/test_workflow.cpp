@@ -349,11 +349,13 @@ TEST_F(WorkflowTest, FullDebugWorkflow)
     ASSERT_TRUE(eventsResp.has_value()) << "list_events timed out";
     auto events = extractToolResult(*eventsResp);
     ASSERT_TRUE(events.has_value()) << "list_events returned error";
-    ASSERT_TRUE(events->is_array());
-    ASSERT_GT(events->size(), 0u);
+    const auto& entries = events->at("events");
+    ASSERT_TRUE(entries.is_array());
+    ASSERT_GT(entries.size(), 0u);
+    EXPECT_EQ(events->at("count"), entries.size());
 
     // Step 3: goto_event (first event)
-    uint32_t firstEventId = (*events)[0]["eventId"].get<uint32_t>();
+    uint32_t firstEventId = entries[0]["eventId"].get<uint32_t>();
     auto gotoResp = callTool("goto_event", {{"eventId", firstEventId}});
     ASSERT_TRUE(gotoResp.has_value()) << "goto_event timed out";
     ASSERT_TRUE(gotoResp->contains("result")) << "goto_event missing result";

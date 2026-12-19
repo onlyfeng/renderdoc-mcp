@@ -77,7 +77,7 @@ protected:
         ASSERT_TRUE(s_session.isOpen()) << "open_capture failed";
 
         // Navigate to first draw call
-        auto draws = s_registry.callTool("list_draws", ToolContext{s_session, s_diffSession}, {});
+        auto draws = s_registry.callTool("list_draws", ToolContext{s_session, s_diffSession}, json::object());
         ASSERT_TRUE(draws.contains("draws"));
         ASSERT_GT(draws["draws"].size(), 0u);
         s_firstDrawEid = draws["draws"][0]["eventId"].get<uint32_t>();
@@ -98,6 +98,16 @@ protected:
     void SetUp() override {
         if (s_skipAll)
             GTEST_SKIP() << "RenderDoc replay not available (no GPU or driver on this machine)";
+    }
+
+    // The cube covers the center, while a fixed corner pixel may only be cleared.
+    static json debugCubePixel(const std::string& mode) {
+        auto state = s_registry.callTool("get_pipeline_state", ToolContext{s_session, s_diffSession},
+            {{"eventId", s_firstDrawEid}});
+        const auto& target = state.at("renderTargets").at(0);
+        return s_registry.callTool("debug_pixel", ToolContext{s_session, s_diffSession},
+            {{"eventId", s_firstDrawEid}, {"x", target.at("width").get<uint32_t>() / 2},
+             {"y", target.at("height").get<uint32_t>() / 2}, {"mode", mode}});
     }
 
     static Session s_session;
@@ -184,8 +194,7 @@ TEST_F(Phase1ToolTest, PixelHistory_ModificationFields)
 
 TEST_F(Phase1ToolTest, DebugPixel_SummaryMode)
 {
-    auto result = s_registry.callTool("debug_pixel", ToolContext{s_session, s_diffSession},
-        {{"eventId", s_firstDrawEid}, {"x", 50}, {"y", 50}});
+    auto result = debugCubePixel("summary");
     EXPECT_EQ(result["eventId"], s_firstDrawEid);
     EXPECT_TRUE(result.contains("stage"));
     EXPECT_TRUE(result.contains("totalSteps"));
@@ -196,8 +205,7 @@ TEST_F(Phase1ToolTest, DebugPixel_SummaryMode)
 
 TEST_F(Phase1ToolTest, DebugPixel_TraceMode)
 {
-    auto result = s_registry.callTool("debug_pixel", ToolContext{s_session, s_diffSession},
-        {{"eventId", s_firstDrawEid}, {"x", 50}, {"y", 50}, {"mode", "trace"}});
+    auto result = debugCubePixel("trace");
     EXPECT_TRUE(result.contains("trace"));
     if (result["trace"].size() > 0)
     {
@@ -210,8 +218,7 @@ TEST_F(Phase1ToolTest, DebugPixel_TraceMode)
 
 TEST_F(Phase1ToolTest, DebugPixel_InputsHaveTypeInfo)
 {
-    auto result = s_registry.callTool("debug_pixel", ToolContext{s_session, s_diffSession},
-        {{"eventId", s_firstDrawEid}, {"x", 50}, {"y", 50}});
+    auto result = debugCubePixel("summary");
     if (result["inputs"].size() > 0)
     {
         auto& input = result["inputs"][0];

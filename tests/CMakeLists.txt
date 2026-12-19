@@ -57,7 +57,8 @@ if(TARGET renderdoc-mcp-lib)
     gtest_discover_tests(test-diff-algo PROPERTIES LABELS unit DISCOVERY_MODE PRE_TEST)
     copy_renderdoc_runtime_to_test(test-diff-algo)
 
-    add_executable(test-capture integration/test_capture.cpp ../src/core/replay_marker.cpp)
+    add_executable(test-capture integration/test_capture.cpp integration/test_capture_control.cpp
+        ../src/core/replay_marker.cpp)
     target_link_libraries(test-capture PRIVATE renderdoc-core GTest::gtest_main)
     gtest_discover_tests(test-capture PROPERTIES LABELS integration DISCOVERY_MODE PRE_TEST)
     copy_renderdoc_runtime_to_test(test-capture)

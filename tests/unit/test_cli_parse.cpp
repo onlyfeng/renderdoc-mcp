@@ -86,6 +86,30 @@ TEST(ParseArgs, CaptureCommand) {
 TEST(ParseArgs, CaptureWorkingDir) {
     auto a = parse({"cli", "capture", "App.exe", "-w", "/home/user"});
     EXPECT_EQ(a.workingDir, "/home/user");
+    EXPECT_EQ(a.readyTimeoutMs, 120000u);
+    EXPECT_EQ(a.delayFrames, 100u);
+}
+
+TEST(ParseArgs, CaptureWaitOptions) {
+    auto a = parse({"cli", "capture", "App.exe", "--target-name", "Child",
+                    "--ready-file", u8"\u573a\u666f.ready", "--ready-timeout-ms", "5000"});
+    EXPECT_EQ(a.targetName, "Child");
+    EXPECT_EQ(a.readyFile, u8"\u573a\u666f.ready");
+    EXPECT_EQ(a.readyTimeoutMs, 5000u);
+    EXPECT_EQ(a.delayFrames, 0u);
+    EXPECT_EQ(parse({"cli", "capture", "app", "-d", "5", "--ready-file", "x"}).delayFrames, 5u);
+    EXPECT_EQ(parse({"cli", "capture", "app", "--ready-file", "x", "-d", "3"}).delayFrames, 3u);
+}
+
+TEST(ParseArgsDeathTest, InvalidCaptureWaitOptions) {
+    EXPECT_EXIT(parse({"cli", "capture", "app", "--ready-file"}),
+                ::testing::ExitedWithCode(1), "missing value");
+    EXPECT_EXIT(parse({"cli", "capture", "app", "--ready-timeout-ms", "4294967296"}),
+                ::testing::ExitedWithCode(1), "invalid value");
+    EXPECT_EXIT(parse({"cli", "capture", "app", "-d", "-1"}),
+                ::testing::ExitedWithCode(1), "invalid value");
+    EXPECT_EXIT(parse({"cli", "capture", "app", "--ready-timeout-ms", "50x"}),
+                ::testing::ExitedWithCode(1), "invalid value");
 }
 
 // --- expect flags ---

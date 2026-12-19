@@ -26,6 +26,7 @@
 #include "core/cbuffer.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
@@ -233,18 +234,18 @@ static void cmdExportRt(Session& session, const std::vector<std::string>& positi
               << "Bytes:    " << result.byteSize         << "\n";
 }
 
-static void cmdCapture(Session& session, const std::string& exePath,
-                       const std::string& workingDir, const std::string& cmdLineArgs,
-                       uint32_t delayFrames, const std::string& outputPath) {
+static void cmdCapture(Session& session, const Args& args) {
     CaptureRequest req;
-    req.exePath = exePath;
-    req.workingDir = workingDir;
-    req.cmdLine = cmdLineArgs;
-    req.delayFrames = delayFrames;
-    req.outputPath = outputPath;
+    req.exePath = args.positional[0];
+    req.workingDir = args.workingDir;
+    req.cmdLine = args.cmdLineArgs;
+    req.delayFrames = args.delayFrames;
+    req.outputPath = args.outputDir;
+    req.targetName = args.targetName;
+    req.readyFile = args.readyFile;
+    req.readyTimeoutMs = args.readyTimeoutMs;
 
-    std::cerr << "Launching and injecting: " << exePath << "\n";
-    std::cerr << "Waiting " << delayFrames << " frames before capture...\n";
+    std::cerr << "Launching " << req.exePath << " and waiting for a presenting target...\n";
 
     CaptureResult result = captureFrame(session, req);
 
@@ -252,6 +253,8 @@ static void cmdCapture(Session& session, const std::string& exePath,
 
     std::cout << "Capture:      " << result.capturePath << "\n"
               << "PID:          " << result.pid << "\n"
+              << "Target:       " << result.targetName << "\n"
+              << "Frame:        " << result.frameNumber << "\n"
               << "API:          " << apiName(info.api) << "\n"
               << "Total events: " << info.totalEvents << "\n"
               << "Total draws:  " << info.totalDraws << "\n";
@@ -459,7 +462,7 @@ static void cmdShaderBuild(Session& session, const std::vector<std::string>& pos
 
     // Read source file
     std::string sourceFile = positional[0];
-    std::ifstream f(sourceFile);
+    std::ifstream f(std::filesystem::u8path(sourceFile));
     if (!f) {
         std::cerr << "error: cannot open '" << sourceFile << "'\n";
         std::exit(1);
@@ -564,7 +567,7 @@ static int cmdMesh(Session& session, const std::vector<std::string>& positional,
         std::string obj = meshToObj(data);
         std::cout << obj;
         if (!outputFile.empty()) {
-            std::ofstream f(outputFile);
+            std::ofstream f(std::filesystem::u8path(outputFile));
             if (!f) {
                 std::cerr << "error: cannot write to '" << outputFile << "'\n";
                 return 1;
@@ -1139,7 +1142,7 @@ static void cmdCBuffer(Session& session, const std::string& stageStr,
 // main
 // ---------------------------------------------------------------------------
 
-int main(int argc, char* argv[]) {
+static int run(int argc, char* argv[]) {
     if (argc >= 2 && std::string(argv[1]) == "diff") {
         return cmdDiff(argc, argv);
     }
@@ -1155,15 +1158,14 @@ int main(int argc, char* argv[]) {
                 std::cerr << "error: 'capture' requires an executable path\n";
                 return 1;
             }
-            cmdCapture(session, args.positional[0], args.workingDir,
-                       args.cmdLineArgs, args.delayFrames, args.outputDir);
+            cmdCapture(session, args);
             session.close();
             return 0;
         }
 
         // All other commands require opening a capture first
         session.open(args.capturePath);
-    } catch (const CoreError& e) {
+    } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         return 1;
     }
@@ -1267,3 +1269,20 @@ int main(int argc, char* argv[]) {
     return 0;
 }
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t* wideArgs[]) {
+    // The narrow Windows CRT argv can already have lost Unicode characters.
+    std::vector<std::string> utf8;
+    std::vector<char*> argv;
+    for (int i = 0; i < argc; ++i)
+        utf8.push_back(std::filesystem::path(wideArgs[i]).u8string());
+    for (auto& arg : utf8)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    return run(argc, argv.data());
+}
+#else
+int main(int argc, char* argv[]) {
+    return run(argc, argv);
+}
+#endif

@@ -3,6 +3,8 @@
 #include "mcp/serialization.h"
 #include "core/session.h"
 #include "core/mesh.h"
+#include "core/errors.h"
+#include <filesystem>
 #include <fstream>
 
 namespace renderdoc::mcp::tools {
@@ -34,9 +36,13 @@ void registerMeshTools(ToolRegistry& registry) {
 
             if (args.contains("outputPath")) {
                 std::string path = args["outputPath"].get<std::string>();
-                std::ofstream f(path);
+                std::ofstream f(std::filesystem::u8path(path));
                 if (format == "json") f << to_json(data).dump(2);
                 else f << core::meshToObj(data);
+                f.close();
+                if (!f)
+                    throw core::CoreError(core::CoreError::Code::ExportFailed,
+                                          "Failed to write mesh: " + path);
                 return {{"outputPath", path}, {"vertexCount", data.vertices.size()},
                         {"faceCount", data.faces.size()}};
             }

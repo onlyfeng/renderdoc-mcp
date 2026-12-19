@@ -284,7 +284,8 @@ nlohmann::json to_json(const core::BoundResource& b) {
 }
 
 nlohmann::json to_json(const core::CaptureResult& r) {
-    return {{"capturePath", r.capturePath}, {"pid", r.pid}};
+    return {{"capturePath", r.capturePath}, {"pid", r.pid},
+            {"targetName", r.targetName}, {"frameNumber", r.frameNumber}};
 }
 
 // --- Phase 1: Pixel, Debug, TexStats serialization ---

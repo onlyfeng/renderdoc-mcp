@@ -1,5 +1,6 @@
 #include "cli/cli_parse.h"
 
+#include <charconv>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -18,18 +19,15 @@ std::optional<renderdoc::core::ShaderStage> parseStage(const std::string& s) {
 }
 
 uint32_t parseUint32(const std::string& str, const std::string& flagName) {
-    try {
-        unsigned long val = std::stoul(str);
-        return static_cast<uint32_t>(val);
-    } catch (const std::invalid_argument&) {
+    uint32_t val = 0;
+    const auto end = str.data() + str.size();
+    const auto parsed = std::from_chars(str.data(), end, val);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) {
         std::cerr << "error: invalid value '" << str << "' for " << flagName
-                  << " (expected unsigned integer)\n";
-        std::exit(1);
-    } catch (const std::out_of_range&) {
-        std::cerr << "error: value '" << str << "' for " << flagName
-                  << " is out of range\n";
+                  << " (expected unsigned 32-bit integer)\n";
         std::exit(1);
     }
+    return val;
 }
 
 float parseFloat(const std::string& str, const std::string& flagName) {
@@ -85,6 +83,7 @@ void printUsage(const char* argv0) {
               << "  resources [--type TYPE]\n"
               << "  export-rt IDX -o DIR [-e EID]\n"
               << "  capture EXE [-w DIR] [-a ARGS] [-d N] [-o PATH]\n"
+              << "              [--target-name NAME] [--ready-file FILE] [--ready-timeout-ms MS]\n"
               << "  pixel X Y [-e EID] [--target N]\n"
               << "  pick-pixel X Y [-e EID] [--target N]\n"
               << "  debug pixel X Y -e EID [--trace] [--primitive N]\n"
@@ -121,22 +120,42 @@ Args parseArgs(int argc, char* argv[]) {
     // Special case: "capture" command doesn't take a .rdc as first arg
     if (std::string(argv[1]) == "capture") {
         a.command = "capture";
+        bool explicitDelay = false;
         int i = 2;
         while (i < argc) {
             std::string tok = argv[i];
-            if ((tok == "-w" || tok == "--working-dir") && i + 1 < argc) {
-                a.workingDir = argv[++i];
-            } else if ((tok == "-a" || tok == "--args") && i + 1 < argc) {
-                a.cmdLineArgs = argv[++i];
-            } else if ((tok == "-d" || tok == "--delay-frames") && i + 1 < argc) {
-                a.delayFrames = parseUint32(argv[++i], "--delay-frames");
-            } else if ((tok == "-o" || tok == "--output") && i + 1 < argc) {
-                a.outputDir = argv[++i];
+            auto value = [&]() -> std::string {
+                if (i + 1 >= argc || !*argv[i + 1]) {
+                    std::cerr << "error: missing value for " << tok << "\n";
+                    std::exit(1);
+                }
+                return argv[++i];
+            };
+            if (tok == "-w" || tok == "--working-dir") {
+                a.workingDir = value();
+            } else if (tok == "-a" || tok == "--args") {
+                a.cmdLineArgs = value();
+            } else if (tok == "-d" || tok == "--delay-frames") {
+                a.delayFrames = parseUint32(value(), "--delay-frames");
+                explicitDelay = true;
+            } else if (tok == "-o" || tok == "--output") {
+                a.outputDir = value();
+            } else if (tok == "--target-name") {
+                a.targetName = value();
+            } else if (tok == "--ready-file") {
+                a.readyFile = value();
+            } else if (tok == "--ready-timeout-ms") {
+                a.readyTimeoutMs = parseUint32(value(), tok);
+            } else if (tok.empty() || tok.front() == '-' || !a.positional.empty()) {
+                std::cerr << "error: unexpected capture argument " << tok << "\n";
+                std::exit(1);
             } else {
                 a.positional.push_back(tok);
             }
             ++i;
         }
+        if (!a.readyFile.empty() && !explicitDelay)
+            a.delayFrames = 0;
         return a;
     }
 

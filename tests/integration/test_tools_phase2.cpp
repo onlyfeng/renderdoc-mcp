@@ -3,7 +3,9 @@
 #include "mcp/tools/tools.h"
 #include "core/session.h"
 #include "core/diff_session.h"
+#include "core/export.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
@@ -61,7 +63,7 @@ protected:
 #endif
         ASSERT_TRUE(s_session.isOpen());
 
-        auto draws = s_registry.callTool("list_draws", ToolContext{s_session, s_diffSession}, {});
+        auto draws = s_registry.callTool("list_draws", ToolContext{s_session, s_diffSession}, json::object());
         ASSERT_TRUE(draws.contains("draws"));
         ASSERT_GT(draws["draws"].size(), 0u);
         s_firstDrawEid = draws["draws"][0]["eventId"].get<uint32_t>();
@@ -97,7 +99,7 @@ bool Phase2ToolTest::s_skipAll = false;
 // -- shader_encodings ---------------------------------------------------------
 
 TEST_F(Phase2ToolTest, ShaderEncodings_ReturnsList) {
-    auto result = s_registry.callTool("shader_encodings", ToolContext{s_session, s_diffSession}, {});
+    auto result = s_registry.callTool("shader_encodings", ToolContext{s_session, s_diffSession}, json::object());
     EXPECT_TRUE(result.contains("encodings"));
     EXPECT_TRUE(result["encodings"].is_array());
     EXPECT_GT(result["encodings"].size(), 0u);
@@ -124,19 +126,40 @@ TEST_F(Phase2ToolTest, ExportMesh_ReturnsJSON) {
 // -- export_snapshot ----------------------------------------------------------
 
 TEST_F(Phase2ToolTest, ExportSnapshot_CreatesFiles) {
-    std::string tmpDir = (fs::temp_directory_path() / "rdc_snapshot_test").string();
-    fs::remove_all(tmpDir);
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = fs::temp_directory_path() / fs::u8path(u8"\u5feb\u7167 " + std::to_string(stamp));
+    ASSERT_TRUE(fs::create_directory(dir));
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
+    } cleanup{dir};
 
+    // Start with no event selected, as after capture_frame opens the replay.
+    s_session.open(TEST_RDC_PATH);
     auto result = s_registry.callTool("export_snapshot", ToolContext{s_session, s_diffSession},
-        {{"eventId", s_firstDrawEid}, {"outputDir", tmpDir}});
+        {{"eventId", s_firstDrawEid}, {"outputDir", dir.u8string()}});
 
-    EXPECT_TRUE(result.contains("manifestPath"));
-    EXPECT_TRUE(result.contains("files"));
-    EXPECT_GT(result["files"].size(), 0u);
-    EXPECT_TRUE(fs::exists(fs::path(tmpDir) / "manifest.json"));
-    EXPECT_TRUE(fs::exists(fs::path(tmpDir) / "pipeline.json"));
+    EXPECT_EQ(result.at("manifestPath"), (dir / "manifest.json").u8string());
+    EXPECT_GT(result.at("files").size(), 0u);
+    EXPECT_TRUE(result.at("errors").empty()) << result.at("errors");
+    EXPECT_TRUE(fs::is_regular_file(dir / "manifest.json"));
+    EXPECT_TRUE(fs::is_regular_file(dir / "pipeline.json"));
+    ASSERT_TRUE(fs::is_regular_file(dir / "color0.png"));
+    EXPECT_EQ(s_session.currentEventId(), s_firstDrawEid);
 
-    fs::remove_all(tmpDir);
+    s_registry.callTool("goto_event", ToolContext{s_session, s_diffSession}, {{"eventId", s_firstDrawEid}});
+    const auto direct = renderdoc::core::exportRenderTarget(s_session, 0, dir.u8string());
+    EXPECT_GT(direct.byteSize, 0u);
+    EXPECT_EQ(direct.byteSize, fs::file_size(fs::u8path(direct.outputPath)));
+    auto comparison = s_registry.callTool("assert_image", ToolContext{s_session, s_diffSession},
+        {{"expectedPath", direct.outputPath}, {"actualPath", (dir / "color0.png").u8string()}});
+    EXPECT_EQ(comparison.at("pass"), true);
+    EXPECT_EQ(comparison.at("diffPixels"), 0);
+
+    const auto mesh = dir / fs::u8path(u8"\u7f51\u683c.obj");
+    s_registry.callTool("export_mesh", ToolContext{s_session, s_diffSession},
+        {{"eventId", s_firstDrawEid}, {"outputPath", mesh.u8string()}});
+    EXPECT_GT(fs::file_size(mesh), 0u);
 }
 
 // -- get_resource_usage -------------------------------------------------------
@@ -214,8 +237,9 @@ TEST_F(Phase2ToolTest, AssertCount_EventsExact) {
 // -- assert_clean -------------------------------------------------------------
 
 TEST_F(Phase2ToolTest, AssertClean_ReturnsResult) {
-    auto result = s_registry.callTool("assert_clean", ToolContext{s_session, s_diffSession}, {});
-    EXPECT_TRUE(result.contains("pass"));
-    EXPECT_TRUE(result.contains("count"));
-    EXPECT_TRUE(result.contains("minSeverity"));
+    auto result = s_registry.callTool("assert_clean", ToolContext{s_session, s_diffSession}, json::object());
+    const auto count = result.value("messages", json::array()).size();
+    EXPECT_EQ(result.at("pass"), count == 0);
+    EXPECT_EQ(result.at("details").at("count"), std::to_string(count));
+    EXPECT_EQ(result.at("details").at("minSeverity"), "high");
 }

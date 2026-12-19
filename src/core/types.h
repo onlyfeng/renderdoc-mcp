@@ -248,11 +248,16 @@ struct CaptureRequest {
     std::string cmdLine;
     uint32_t delayFrames = 100;
     std::string outputPath;
+    std::string targetName;
+    std::string readyFile;
+    uint32_t readyTimeoutMs = 120000;
 };
 
 struct CaptureResult {
     std::string capturePath;
     uint32_t pid = 0;
+    std::string targetName;
+    uint32_t frameNumber = 0;
 };
 
 // --- Pixel Query ---

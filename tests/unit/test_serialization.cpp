@@ -119,10 +119,14 @@ TEST(CaptureResultSerialization, BasicFields) {
     core::CaptureResult result;
     result.capturePath = "C:/tmp/test_capture.rdc";
     result.pid = 12345;
+    result.targetName = "Child";
+    result.frameNumber = 42;
 
     auto j = mcp::to_json(result);
     EXPECT_EQ(j["capturePath"], "C:/tmp/test_capture.rdc");
     EXPECT_EQ(j["pid"], 12345u);
+    EXPECT_EQ(j["targetName"], "Child");
+    EXPECT_EQ(j["frameNumber"], 42u);
 }
 
 // --- Phase 1 serialization tests ---

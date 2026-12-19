@@ -189,7 +189,7 @@ ShaderReflection getShaderReflection(const Session& session,
     std::string stageName = stageToString(stage);
     ShaderStageInfo si = getShaderStageInfo(ctrl, stageName);
     if (!si.reflection)
-        throw CoreError(CoreError::Code::InternalError,
+        throw CoreError(CoreError::Code::NoShaderBound,
                         "No shader bound at stage '" + stageName + "' for the current event.");
 
     const ::ShaderReflection* refl = si.reflection;
@@ -261,7 +261,7 @@ ShaderDisassembly getShaderDisassembly(const Session& session,
     std::string stageName = stageToString(stage);
     ShaderStageInfo si = getShaderStageInfo(ctrl, stageName);
     if (!si.reflection)
-        throw CoreError(CoreError::Code::InternalError,
+        throw CoreError(CoreError::Code::NoShaderBound,
                         "No shader bound at stage '" + stageName + "' for the current event.");
 
     rdcarray<rdcstr> targets = ctrl->GetDisassemblyTargets(true);
